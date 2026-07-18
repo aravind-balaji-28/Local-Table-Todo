@@ -1,3 +1,4 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { useEffect, useState } from "react";
 import { Table, Modal, ModalHeader, ModalBody } from "reactstrap";
@@ -5,58 +6,105 @@ import { Table, Modal, ModalHeader, ModalBody } from "reactstrap";
 function App() {
   const [isOpen, setIsOpen] = useState(false);
   const [editId, setEditId] = useState("");
-
   const [formData, setFormData] = useState({
     title: "",
     description: "",
     isComplete: false,
   });
   const [currentPage, setCurrentPage] = useState(1);
-  const [totalCount, setTotalCount] = useState(1);
   const limit = 5;
-  const [data, setData] = useState([]);
 
-  useEffect(() => {
-    fetchList();
-  }, [currentPage]);
-
-  const fetchList = async () => {
-    let response = await axios.get(
+  const fetchList = async ({ queryKey }) => {
+    const [, currentPage, limit] = queryKey;
+    const response = await axios.get(
       `http://localhost:4000/todoList?page=${currentPage}&&limit=${limit}`,
     );
-    setData(response.data.data.result);
-    setTotalCount(response.data.data.totalCount);
+    return response.data.data;
   };
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (editId !== "") {
-      let response = await axios.put(
-        `http://localhost:4000/editTodo/${editId}`,
-        formData,
-      );
-      if (response.data.status) {
-        setIsOpen(false);
-        setData((prev) => {
-          return prev.map((item) => {
-            if (item._id === response.data.data._id) {
-              return response.data.data;
-            } else {
-              return item;
-            }
-          });
-        });
-      }
-    } else {
-      let response = await axios.post(
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["todoList", currentPage, limit],
+    queryFn: fetchList,
+  });
+  const queryClient = useQueryClient();
+
+  const addTodoMutation = useMutation({
+    mutationFn: async (formData) => {
+      const response = await axios.post(
         "http://localhost:4000/addTodo",
         formData,
       );
-      if (response.data.status) {
-        setIsOpen(false);
-        fetchList();
-      }
+      return response.data;
+    },
+    onSuccess: () => {
+      setIsOpen(false);
+      setFormData({
+        title: "",
+        description: "",
+        isComplete: false,
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["todoList"],
+      });
+    },
+    onError: (error) => {
+      console.log("add error", error);
+    },
+  });
+
+  const editTodoMutation = useMutation({
+    mutationFn: async ({ id, formData }) => {
+      const response = await axios.put(
+        `http://localhost:4000/editTodo/${id}`,
+        formData,
+      );
+      return response.data;
+    },
+    onSuccess: () => {
+      setIsOpen(false);
+      setEditId("");
+      queryClient.invalidateQueries({
+        queryKey: ["todoList"],
+      });
+    },
+    onError: (error) => {
+      console.log("edit error", error);
+    },
+  });
+
+  const deleteTodoMutation = useMutation({
+    mutationFn: async (id) => {
+      const response = await axios.delete(
+        `http://localhost:4000/deleteTodo/${id}`,
+      );
+      return response.data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["todoList"],
+      });
+    },
+    onError: (error) => {
+      console.log("delete error: ", error);
+    },
+  });
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (editId) {
+      editTodoMutation.mutate({
+        id: editId,
+        formData,
+      });
+    } else {
+      addTodoMutation.mutate(formData);
     }
   };
+
+  const handleDelete = (id) => {
+    deleteTodoMutation.mutate(id);
+  };
+
   const handleEdit = async (item) => {
     setFormData({
       title: item.title,
@@ -64,18 +112,6 @@ function App() {
       isComplete: item.isComplete,
     });
     setIsOpen(true);
-  };
-  const handleDelete = async (id) => {
-    let response = await axios.delete(`http://localhost:4000/deleteTodo/${id}`);
-    if (response.data.status) {
-      setData((prev) => {
-        return prev.filter((item) => {
-          if (item._id !== response.data.data._id) {
-            return item;
-          }
-        });
-      });
-    }
   };
 
   return (
@@ -95,6 +131,7 @@ function App() {
           Add
         </button>
       </div>
+
       <Table>
         <thead>
           <tr>
@@ -106,127 +143,151 @@ function App() {
             <th>Delete</th>
           </tr>
         </thead>
-        <tbody>
-          {data.length > 0 &&
-            data.map((item, index) => {
-              return (
-                <>
-                  <tr key={item._id}>
-                    <td>{index + 1}</td>
-                    <td>{item.title}</td>
-                    <td>{item.description}</td>
-                    <td>
-                      {item.isComplete === true ? "Complete" : "Incomplete"}
-                    </td>
-                    <td>
-                      <button
-                        className="btn btn-sm btn-warning"
-                        onClick={() => {
-                          handleEdit(item);
-                          setEditId(item._id);
-                        }}
-                      >
-                        Edit
-                      </button>
-                    </td>
-                    <td>
-                      <button
-                        className="btn btn-sm btn-danger"
-                        onClick={() => {
-                          handleDelete(item._id);
-                        }}
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                </>
-              );
-            })}
-        </tbody>
+        {isLoading ? (
+          <tr>
+            <td colSpan={6} className="text-center py-4">
+              Loading...
+            </td>
+          </tr>
+        ) : (
+          <tbody>
+            {data?.result?.length > 0 &&
+              data?.result.map((item, index) => {
+                return (
+                  <>
+                    <tr key={item._id}>
+                      <td>{index + 1}</td>
+                      <td>{item.title}</td>
+                      <td>{item.description}</td>
+                      <td>
+                        {item.isComplete === true ? "Complete" : "Incomplete"}
+                      </td>
+                      <td>
+                        <button
+                          className="btn btn-sm btn-warning"
+                          onClick={() => {
+                            handleEdit(item);
+                            setEditId(item._id);
+                          }}
+                        >
+                          Edit
+                        </button>
+                      </td>
+                      <td>
+                        <button
+                          className="btn btn-sm btn-danger"
+                          onClick={() => {
+                            handleDelete(item._id);
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  </>
+                );
+              })}
+          </tbody>
+        )}
       </Table>
-
-      <div className="d-flex gap-2 justify-content-end">
-        <button
-          className="btn btn-sm btn-primary"
-          onClick={(e) => {
-            setCurrentPage((prev) => prev - 1);
-          }}
-          disabled={currentPage === 1}
-        >
-          Prev
-        </button>
-        <div>{`Page ${currentPage} of ${totalCount}`}</div>
-        <button
-          className="btn btn-sm btn-primary"
-          onClick={(e) => {
-            setCurrentPage((prev) => prev + 1);
-          }}
-          disabled={currentPage === totalCount}
-        >
-          Next
-        </button>
-      </div>
+      {data?.totalCount && (
+        <div className="d-flex gap-2 justify-content-end">
+          <button
+            className="btn btn-sm btn-primary"
+            onClick={(e) => {
+              setCurrentPage((prev) => prev - 1);
+            }}
+            disabled={currentPage === 1}
+          >
+            Prev
+          </button>
+          <div>{`Page ${currentPage} of ${data.totalCount}`}</div>
+          <button
+            className="btn btn-sm btn-primary"
+            onClick={(e) => {
+              setCurrentPage((prev) => prev + 1);
+            }}
+            disabled={currentPage === data.totalCount}
+          >
+            Next
+          </button>
+        </div>
+      )}
       {isOpen && (
         <Modal isOpen={isOpen}>
           <ModalHeader> {editId === "" ? "Add Todo" : "Edit Todo"}</ModalHeader>
           <ModalBody>
-            <form>
-              <input
-                type="text"
-                name="title"
-                className="form-control"
-                value={formData.title}
-                onChange={(e) => {
-                  setFormData((prev) => {
-                    return { ...prev, title: e.target.value };
-                  });
+            <form
+              style={{ display: "flex", flexDirection: "column", gap: "1rem" }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "1rem",
                 }}
-              />
-              <input
-                type="text"
-                name="description"
-                className="form-control"
-                value={formData.description}
-                onChange={(e) => {
-                  setFormData((prev) => {
-                    return { ...prev, description: e.target.value };
-                  });
-                }}
-              />
+              >
+                <input
+                  type="text"
+                  name="title"
+                  className="form-control"
+                  value={formData.title}
+                  onChange={(e) => {
+                    setFormData((prev) => {
+                      return { ...prev, title: e.target.value };
+                    });
+                  }}
+                />
+                <input
+                  type="text"
+                  name="description"
+                  className="form-control"
+                  value={formData.description}
+                  onChange={(e) => {
+                    setFormData((prev) => {
+                      return { ...prev, description: e.target.value };
+                    });
+                  }}
+                />
 
-              <select
-                className="form-control"
-                defaultValue={formData.isComplete ? "complete" : "incomplete"}
-                onChange={(e) => {
-                  setFormData((prev) => {
-                    return {
-                      ...prev,
-                      isComplete: e.target.value === "complete" ? true : false,
-                    };
-                  });
-                }}
+                <select
+                  className="form-control"
+                  defaultValue={formData.isComplete ? "complete" : "incomplete"}
+                  onChange={(e) => {
+                    setFormData((prev) => {
+                      return {
+                        ...prev,
+                        isComplete:
+                          e.target.value === "complete" ? true : false,
+                      };
+                    });
+                  }}
+                >
+                  <option value="complete">Complete</option>
+                  <option value="incomplete">Incomplete</option>
+                </select>
+              </div>
+              <div
+                style={{ display: "flex", flexDirection: "row", gap: "0.5rem" }}
               >
-                <option value="complete">Complete</option>
-                <option value="incomplete">Incomplete</option>
-              </select>
-              <button
-                className="btn btn-sm btn-warning"
-                onClick={() => {
-                  setIsOpen(false);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn btn-sm btn-success"
-                type="submit"
-                onClick={(e) => {
-                  handleSubmit(e);
-                }}
-              >
-                Submit
-              </button>
+                <button
+                  className="btn btn-sm btn-warning"
+                  onClick={() => {
+                    setIsOpen(false);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="btn btn-sm btn-success"
+                  type="submit"
+                  onClick={(e) => {
+                    handleSubmit(e);
+                  }}
+                >
+                  Submit
+                </button>
+              </div>
             </form>
           </ModalBody>
         </Modal>
